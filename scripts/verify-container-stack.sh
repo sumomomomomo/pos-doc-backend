@@ -10,6 +10,7 @@ set -eu
 # temporary environment file. It never runs an unscoped compose down or any
 # system prune.
 
+# Set VERIFY_WRO001=1 to also run the Python 3 batch acceptance checks.
 PROJECT_NAME="pos-doc-task2-test"
 # The plan mandates the fixed project name. The refusal check below filters on
 # label com.docker.compose.project=${PROJECT_NAME} (the label Docker Compose
@@ -1084,4 +1085,9 @@ if [ -n "${CONTENT_DIR}" ]; then
 fi
 
 echo ""
+if [ "${VERIFY_WRO001:-0}" = "1" ]; then
+    echo "== WRO-001: batch upload acceptance =="
+    WRO001_TEST_TOKEN="${STACK_TEST_TOKEN}" WRO001_WAIT_PROCESSING=1 python3 scripts/verify-wro001.py
+fi
+
 echo "verify-container-stack: ALL CHECKS PASSED"

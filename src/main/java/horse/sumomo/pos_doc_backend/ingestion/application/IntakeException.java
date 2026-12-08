@@ -27,6 +27,10 @@ public class IntakeException extends RuntimeException {
 				"A POS record with this eRef number already exists."),
 		DUPLICATE_POLICY_NUMBER(409, "DUPLICATE_POLICY_NUMBER",
 				"A POS record with this policy number already exists."),
+		INVALID_IDEMPOTENCY_KEY(400, "INVALID_IDEMPOTENCY_KEY",
+				"The Idempotency-Key header must be a single printable ASCII token of 1 to 200 characters."),
+		IDEMPOTENCY_KEY_REUSED(409, "IDEMPOTENCY_KEY_REUSED",
+				"This Idempotency-Key was already used for a different upload payload."),
 		INGESTION_JOB_NOT_FOUND(404, "INGESTION_JOB_NOT_FOUND", "The requested resource does not exist."),
 		INGESTION_INTAKE_FAILED(500, "INGESTION_INTAKE_FAILED", "Unexpected internal error.");
 

@@ -74,6 +74,35 @@ paths:
         Accepts one ZIP archive of up to 10 MiB. The service validates and stores the
         archive, creates a POS record and ingestion job, and queues only the job ID.
         The policy number may be supplied now or added later with PATCH.
+
+        Duplicate handling: by default (duplicateAction REJECT) an upload whose
+        normalized eRef or policy number already matches an active record is refused
+        with a 409 duplicate code; the frontend treats the user's "Skip" choice
+        locally. With duplicateAction KEEP_BOTH the normalized eRef/policy duplicate
+        is explicitly permitted: a separate, independently searchable record and
+        archive are created (never overwriting or hiding the existing one) and linked
+        to the first matching record via duplicate metadata. Retained duplicates are
+        excluded from the active-uniqueness constraint, so ordinary REJECT uploads
+        remain race-safe even when confirmed copies already exist.
+
+        Idempotency: supply an optional Idempotency-Key (UUID or bounded random key)
+        bound to the authenticated uploader, the file content hash, and the relevant
+        metadata. Replaying the same key with the same payload returns the original
+        accepted identifiers and creates no new records, jobs, outbox events, or
+        orphan archives. Reusing the key with a different payload returns 409
+        IDEMPOTENCY_KEY_REUSED.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: |
+            Optional client-generated idempotency key (UUID or bounded random key,
+            at most 200 characters). Replaying it with an identical payload returns
+            the original accepted result without creating new durable records.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
       requestBody:
         required: true
         content:
@@ -89,6 +118,8 @@ paths:
                   description: ZIP archive containing PDF documents.
                 policyNumber:
                   $ref: '#/components/schemas/PolicyNumber'
+                duplicateAction:
+                  $ref: '#/components/schemas/DuplicateAction'
             encoding:
               file:
                 contentType: application/zip
@@ -119,6 +150,33 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           $ref: '#/components/responses/UnprocessableContent'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /pos-records/statistics:
+    get:
+      tags: [POS records]
+      operationId: getPosRecordStatistics
+      summary: Summarize active POS folders overall and by consultant
+      description: |
+        Counts every active (non-deleted) POS record, including explicitly retained
+        duplicates and records whose OCR is still pending. Records with a blank or
+        missing consultant name are counted in unassignedFolders and are excluded
+        from byConsultant. Consultant grouping reuses the searchable display-name
+        normalization (case and whitespace) and is returned in a deterministic
+        order. Soft-deleted records are excluded, so the totals update naturally as
+        records are edited or deleted.
+      responses:
+        '200':
+          description: Folder statistics.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PosRecordStatistics'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
@@ -503,6 +561,47 @@ components:
       type: string
       enum: [FA_PRUPLANNER_REPORT, OTHER, UNKNOWN]
 
+    DuplicateAction:
+      type: string
+      enum: [REJECT, KEEP_BOTH]
+      default: REJECT
+      description: |
+        How to treat an upload whose normalized eRef or policy number already matches
+        an active record. REJECT (default) returns a 409 duplicate code; KEEP_BOTH
+        explicitly retains the duplicate as a separate record.
+
+    PosRecordStatistics:
+      type: object
+      additionalProperties: false
+      required: [totalFolders, unassignedFolders, byConsultant]
+      properties:
+        totalFolders:
+          type: integer
+          minimum: 0
+          description: Total active (non-deleted) POS records, including retained duplicates and pending OCR.
+        unassignedFolders:
+          type: integer
+          minimum: 0
+          description: Active records with a blank or missing consultant name.
+        byConsultant:
+          type: array
+          description: Active records grouped by normalized consultant name, excluding unassigned.
+          items:
+            $ref: '#/components/schemas/ConsultantFolderCount'
+
+    ConsultantFolderCount:
+      type: object
+      additionalProperties: false
+      required: [consultantName, folderCount]
+      properties:
+        consultantName:
+          type: string
+          minLength: 1
+          maxLength: 256
+        folderCount:
+          type: integer
+          minimum: 0
+
     UploadAccepted:
       type: object
       additionalProperties: false
@@ -598,6 +697,13 @@ components:
         policyCreateDate:
           type: [string, 'null']
           format: date
+        duplicateOfPosRecordId:
+          type: [string, 'null']
+          format: uuid
+          description: |
+            For a record retained as an explicit KEEP_BOTH duplicate, the id of the
+            first matching active record it duplicates. Null otherwise. The link is
+            best-effort metadata and is never required.
         status:
           $ref: '#/components/schemas/PosRecordStatus'
         sourceArchive:

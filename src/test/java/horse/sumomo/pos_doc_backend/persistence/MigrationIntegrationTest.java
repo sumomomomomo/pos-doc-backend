@@ -51,7 +51,7 @@ class MigrationIntegrationTest {
 	}
 
 	@Test
-	void flywayHistoryContainsExactlyTheSuccessfulMigrationsVersion1Through4() {
+	void flywayHistoryContainsExactlyTheSuccessfulMigrationsVersion1Through5() {
 		Boolean historyExists = this.jdbcTemplate.queryForObject(
 				"SELECT count(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = 'flyway_schema_history'",
 				Boolean.class);
@@ -60,8 +60,8 @@ class MigrationIntegrationTest {
 		List<Integer> successfulVersions = this.jdbcTemplate.query(
 				"SELECT version FROM flyway_schema_history WHERE success = 1 ORDER BY installed_rank",
 				(rs, rowNum) -> rs.getInt(1));
-		assertEquals(List.of(1, 2, 3, 4), successfulVersions,
-				"exactly migration versions 1, 2, 3, and 4 must be successful");
+		assertEquals(List.of(1, 2, 3, 4, 5), successfulVersions,
+				"exactly migration versions 1, 2, 3, 4, and 5 must be successful");
 	}
 
 	@Test
@@ -78,7 +78,8 @@ class MigrationIntegrationTest {
 		Integer foreignKeysEnabled = this.jdbcTemplate.queryForObject("PRAGMA foreign_keys", Integer.class);
 		assertEquals(1, foreignKeysEnabled);
 
-		assertEquals(Set.of("source_archive_id->storage_object.id"), foreignKeysOf("pos_record"));
+		assertEquals(Set.of("source_archive_id->storage_object.id", "duplicate_of_pos_record_id->pos_record.id"),
+				foreignKeysOf("pos_record"));
 		assertEquals(Set.of("pos_record_id->pos_record.id", "storage_object_id->storage_object.id"),
 				foreignKeysOf("pos_document"));
 		assertEquals(Set.of("pos_record_id->pos_record.id"), foreignKeysOf("ingestion_job"));
@@ -104,6 +105,8 @@ class MigrationIntegrationTest {
 			names.add(String.valueOf(row.get("name")));
 			String sql = String.valueOf(row.get("sql"));
 			assertTrue(sql.toUpperCase().contains("UNIQUE"), "index must be unique: " + sql);
+			assertTrue(sql.contains("duplicate_confirmed = 0"),
+					"only explicitly retained copies may bypass identifier uniqueness: " + sql);
 			assertTrue(sql.contains("WHERE deleted_at_epoch_ms IS NULL"),
 					"index must be the partial active-record predicate: " + sql);
 		}

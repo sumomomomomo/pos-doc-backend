@@ -26,6 +26,7 @@ import com.yourcompany.pos.api.model.IngestionJob;
 import com.yourcompany.pos.api.model.JobStatus;
 import com.yourcompany.pos.api.model.PosRecord;
 import com.yourcompany.pos.api.model.PosRecordSearchPage;
+import com.yourcompany.pos.api.model.PosRecordStatistics;
 import com.yourcompany.pos.api.model.PosRecordStatus;
 import com.yourcompany.pos.api.model.StorageObjectSummary;
 
@@ -38,6 +39,7 @@ import horse.sumomo.pos_doc_backend.review.IngestionJobReadService;
 import horse.sumomo.pos_doc_backend.review.PosRecordCommandService;
 import horse.sumomo.pos_doc_backend.review.PosRecordReadService;
 import horse.sumomo.pos_doc_backend.review.PosRecordSearchService;
+import horse.sumomo.pos_doc_backend.review.PosRecordStatisticsService;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -95,6 +97,22 @@ class GoogleSecurityFilterChainTest {
 	private DocumentContentService contentService;
 	@MockitoBean
 	private SearchPageArchiveService pageArchiveService;
+	@MockitoBean
+	private PosRecordStatisticsService statisticsService;
+
+	@Test
+	void viewerCanReadPosRecordStatistics() throws Exception {
+		when(this.statisticsService.getStatistics()).thenReturn(new PosRecordStatistics(3, 1, List.of()));
+		this.mockMvc.perform(get("/pos-records/statistics").with(OidcTestAuth.oidc(VIEWER, false)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.totalFolders").value(3));
+	}
+
+	@Test
+	void anonymousPosRecordStatisticsReturnsJson401() throws Exception {
+		this.mockMvc.perform(get("/pos-records/statistics"))
+				.andExpect(status().isUnauthorized());
+	}
 
 	@Test
 	void searchPageArchiveRequiresReviewerAndCsrf() throws Exception {
