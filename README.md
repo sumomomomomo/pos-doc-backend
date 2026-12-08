@@ -229,10 +229,40 @@ This replaces the old "OCR every PDF" workflow:
 - A crash between the MinIO upload and the SQLite commit can leave an orphan
   MinIO object; reconciliation is deferred to a later task.
 - SQLite uses a Hikari pool size of `1`; the database unique indexes remain the
-  final authority for eRef/policy uniqueness (repository `exists` checks are
-  advisory only).
+  final authority for ordinary eRef/policy uniqueness. Explicitly confirmed
+  copies are exempt; ordinary uploads still check all active copies.
+
+## Batch saving, retries, and duplicates
+
+The frontend queues one ZIP per case through `POST /api/v1/pos-records`.
+Each accepted archive has its own record and asynchronous ingestion job; a batch
+does not share a transaction. A `202` means the archive is saved, while OCR and
+metadata extraction may still be processing.
+
+Clients can supply an `Idempotency-Key` header (1–200 printable ASCII characters).
+The key belongs to the authenticated uploader and is bound to the archive bytes,
+filename, policy number, and duplicate action. An identical retry returns the
+original record and job identifiers, including after soft deletion. A changed
+payload under the same key returns `409 IDEMPOTENCY_KEY_REUSED`.
+
+Uploads reject existing normalized eRef or policy identifiers by default.
+After a warning, the frontend can skip the item or send `duplicateAction=KEEP_BOTH`
+with a new key. Keep-both creates an independent, linked copy; both records remain
+searchable and neither archive is overwritten. Retrying that confirmed upload
+reuses its new key.
+
+`GET /api/v1/pos-records/statistics` returns `totalFolders`, `unassignedFolders`,
+and `byConsultant` counts. These include pending processing and retained copies,
+exclude soft-deleted records, and group consultant names using the search name
+normalization. Missing or blank consultant names count as unassigned.
 
 ## Verification
+
+Batch acceptance on Linux/macOS (requires Python 3, Docker, Compose, and curl):
+
+```bash
+VERIFY_WRO001=1 bash scripts/verify-container-stack.sh
+```
 
 ```bat
 mvnw.cmd clean verify

@@ -46,6 +46,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -129,6 +130,51 @@ class PosArchiveIntakeIntegrationTest {
 	// ------------------------------------------------------------------
 	// happy path
 	// ------------------------------------------------------------------
+
+
+	@Test
+	void httpUploadForwardsReplayKeyAndExplicitDuplicateDecision() throws Exception {
+		byte[] bytes = zipBytes(Map.of("document.pdf", PDF));
+		MockMultipartFile file = new MockMultipartFile("file", "EREF-WRO001-HTTP.zip", "application/zip", bytes);
+		String key = UUID.randomUUID().toString();
+		MvcResult first = this.perform(multipart("/pos-records").file(file).header("Idempotency-Key", key))
+				.andExpect(status().isAccepted()).andReturn();
+		String id = readJsonField(first, "posRecordId");
+		String job = readJsonField(first, "jobId");
+		this.perform(multipart("/pos-records").file(file).header("Idempotency-Key", key))
+				.andExpect(status().isAccepted())
+				.andExpect(jsonPath("$.posRecordId").value(id))
+				.andExpect(jsonPath("$.jobId").value(job));
+		this.perform(multipart("/pos-records").file(file))
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.code").value("DUPLICATE_EREF_NUMBER"));
+		this.perform(multipart("/pos-records").file(file).header("Idempotency-Key", key)
+				.param("duplicateAction", "KEEP_BOTH"))
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.code").value("IDEMPOTENCY_KEY_REUSED"));
+		MvcResult kept = this.perform(multipart("/pos-records").file(file)
+				.header("Idempotency-Key", UUID.randomUUID().toString()).param("duplicateAction", "KEEP_BOTH"))
+				.andExpect(status().isAccepted()).andReturn();
+		org.junit.jupiter.api.Assertions.assertNotEquals(id, readJsonField(kept, "posRecordId"));
+		assertEquals(2, this.jdbcTemplate.queryForObject(
+				"SELECT count(*) FROM pos_record WHERE eref_number_normalized = 'EREFWRO001HTTP'", Integer.class));
+	}
+
+	@Test
+	void viewerCanReadStatistics() throws Exception {
+		this.mockMvc.perform(get("/pos-records/statistics")
+				.with(OidcTestAuth.oidc("pos-doc-test-subject-viewer", false)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.totalFolders").isNumber())
+				.andExpect(jsonPath("$.unassignedFolders").isNumber())
+				.andExpect(jsonPath("$.byConsultant").isArray());
+	}
+
+	@Test
+	void anonymousCannotReadStatistics() throws Exception {
+		this.mockMvc.perform(get("/pos-records/statistics"))
+				.andExpect(status().isUnauthorized());
+	}
 
 	@Test
 	void validZipIsStoredByteForByteAndAllRowsArePersisted() throws Exception {

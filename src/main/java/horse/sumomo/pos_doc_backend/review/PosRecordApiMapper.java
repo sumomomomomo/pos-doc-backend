@@ -37,7 +37,8 @@ public final class PosRecordApiMapper {
 				.policyNumber(entity.getPolicyNumber())
 				.policyholderName(entity.getPolicyholderName())
 				.consultantName(entity.getConsultantName())
-				.policyCreateDate(entity.getPolicyCreateDate());
+				.policyCreateDate(entity.getPolicyCreateDate())
+				.duplicateOfPosRecordId(entity.getDuplicateOfPosRecordId());
 	}
 
 	public static PosRecordSummary toSummary(PosRecordEntity entity) {

@@ -24,8 +24,10 @@ import com.yourcompany.pos.api.PosRecordsApi;
 import com.yourcompany.pos.api.model.PosDocument;
 import com.yourcompany.pos.api.model.PosRecord;
 import com.yourcompany.pos.api.model.PosRecordPatch;
+import com.yourcompany.pos.api.model.DuplicateAction;
 import com.yourcompany.pos.api.model.PosRecordSearchPage;
 import com.yourcompany.pos.api.model.PosRecordSearchRequest;
+import com.yourcompany.pos.api.model.PosRecordStatistics;
 import com.yourcompany.pos.api.model.UploadAccepted;
 import com.yourcompany.pos.api.model.VerifyPosRecordRequest;
 
@@ -40,6 +42,7 @@ import horse.sumomo.pos_doc_backend.ingestion.mapping.PosDocumentApiMapper;
 import horse.sumomo.pos_doc_backend.review.PosRecordCommandService;
 import horse.sumomo.pos_doc_backend.review.PosRecordReadService;
 import horse.sumomo.pos_doc_backend.review.PosRecordSearchService;
+import horse.sumomo.pos_doc_backend.review.PosRecordStatisticsService;
 
 import jakarta.servlet.http.HttpServletResponse;
 
@@ -62,6 +65,7 @@ public class PosRecordsController implements PosRecordsApi {
 	private final PosRecordReadService readService;
 	private final PosRecordSearchService searchService;
 	private final PosRecordCommandService commandService;
+	private final PosRecordStatisticsService statisticsService;
 	private final DocumentContentService contentService;
 	private final SearchPageArchiveService pageArchiveService;
 
@@ -76,6 +80,7 @@ public class PosRecordsController implements PosRecordsApi {
 			PosRecordReadService readService,
 			PosRecordSearchService searchService,
 			PosRecordCommandService commandService,
+			PosRecordStatisticsService statisticsService,
 			DocumentContentService contentService,
 			SearchPageArchiveService pageArchiveService,
 			@Value("${server.servlet.context-path:/api/v1}") String contextPath) {
@@ -84,14 +89,16 @@ public class PosRecordsController implements PosRecordsApi {
 		this.readService = readService;
 		this.searchService = searchService;
 		this.commandService = commandService;
+		this.statisticsService = statisticsService;
 		this.contentService = contentService;
 		this.pageArchiveService = pageArchiveService;
 		this.contextPath = contextPath;
 	}
 
 	@Override
-	public ResponseEntity<UploadAccepted> uploadPosRecord(MultipartFile file, String policyNumber) {
-		UploadResult result = this.intakeService.intake(file, policyNumber);
+	public ResponseEntity<UploadAccepted> uploadPosRecord(MultipartFile file, String idempotencyKey,
+			String policyNumber, DuplicateAction duplicateAction) {
+		UploadResult result = this.intakeService.intake(file, policyNumber, idempotencyKey, duplicateAction);
 		UploadAccepted accepted = new UploadAccepted(result.posRecordId(), result.jobId(),
 				UploadAccepted.StatusEnum.UPLOADED);
 		log.debug("Upload accepted: posRecordId={}, jobId={}", result.posRecordId(), result.jobId());
@@ -104,6 +111,11 @@ public class PosRecordsController implements PosRecordsApi {
 	@Override
 	public ResponseEntity<PosRecordSearchPage> searchPosRecords(PosRecordSearchRequest posRecordSearchRequest) {
 		return ResponseEntity.ok(this.searchService.search(posRecordSearchRequest));
+	}
+
+	@Override
+	public ResponseEntity<PosRecordStatistics> getPosRecordStatistics() {
+		return ResponseEntity.ok(this.statisticsService.getStatistics());
 	}
 
 	@Override

@@ -130,7 +130,7 @@ class ApiSkeletonTest {
 	void uploadPosRecordReturns202WithPersistedIdsAndLocation() throws Exception {
 		UUID posRecordId = UUID.randomUUID();
 		UUID jobId = UUID.randomUUID();
-		when(this.intakeService.intake(any(), anyString()))
+		when(this.intakeService.intake(any(), anyString(), any(), any()))
 				.thenReturn(new UploadResult(posRecordId, jobId));
 		MockMultipartFile file = new MockMultipartFile("file", "dummy.zip", "application/zip",
 				new byte[] {1, 2, 3, 4});
@@ -511,7 +511,7 @@ class ApiSkeletonTest {
 
 	@Test
 	void oversizeUploadReturns413ArchiveTooLarge() throws Exception {
-		when(this.intakeService.intake(any(), any()))
+		when(this.intakeService.intake(any(), any(), any(), any()))
 				.thenThrow(new IntakeException(IntakeException.Code.ARCHIVE_TOO_LARGE));
 
 		perform(multipart("/pos-records").file(zipFile("EREF-OVER.zip", new byte[] {1})))
@@ -521,7 +521,7 @@ class ApiSkeletonTest {
 
 	@Test
 	void unsupportedArchiveTypeReturns415() throws Exception {
-		when(this.intakeService.intake(any(), any()))
+		when(this.intakeService.intake(any(), any(), any(), any()))
 				.thenThrow(new ArchiveValidationException(
 						ArchiveValidationException.Category.UNSUPPORTED_ARCHIVE_TYPE, "not a zip"));
 
@@ -532,7 +532,7 @@ class ApiSkeletonTest {
 
 	@Test
 	void invalidArchiveReturns422() throws Exception {
-		when(this.intakeService.intake(any(), any()))
+		when(this.intakeService.intake(any(), any(), any(), any()))
 				.thenThrow(new ArchiveValidationException(
 						ArchiveValidationException.Category.INVALID_ARCHIVE, "bad archive"));
 
@@ -543,7 +543,7 @@ class ApiSkeletonTest {
 
 	@Test
 	void duplicateErefReturns409WithDistinctCode() throws Exception {
-		when(this.intakeService.intake(any(), any()))
+		when(this.intakeService.intake(any(), any(), any(), any()))
 				.thenThrow(new IntakeException(IntakeException.Code.DUPLICATE_EREF_NUMBER));
 
 		perform(multipart("/pos-records")
@@ -555,7 +555,7 @@ class ApiSkeletonTest {
 
 	@Test
 	void internalErrorIsSanitized500AndLeaksNoSensitiveValues() throws Exception {
-		when(this.intakeService.intake(any(), any()))
+		when(this.intakeService.intake(any(), any(), any(), any()))
 				.thenThrow(new IntakeException(IntakeException.Code.INGESTION_INTAKE_FAILED,
 						new RuntimeException("sqlite: UNIQUE constraint failed: eref=EREF-SECRET-001, key=archives/x/y.zip")));
 

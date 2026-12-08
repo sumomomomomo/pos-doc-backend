@@ -26,6 +26,18 @@ import horse.sumomo.pos_doc_backend.persistence.repository.StorageObjectReposito
  * four rows. Advisory {@code exists} pre-checks produce clearer 409 codes
  * for the common case; the database unique indexes remain the final
  * authority and are classified from the stable column identifier only.
+ *
+ * <p>Upload-protocol data travels in that same transaction: the idempotency key
+ * and its payload fingerprint are written on the POS record row, so a committed
+ * key always implies a committed record, job, and outbox event, and a rollback
+ * never leaves a key that would swallow a later retry.
+ *
+ * <p>An explicit retained duplicate ({@link UploadCommand#duplicateConfirmed()})
+ * skips the advisory eRef/policy pre-checks: the client asked for a second,
+ * independently searchable copy, and the active-uniqueness indexes are
+ * predicated on {@code duplicate_confirmed = 0}. Idempotency-key conflicts are
+ * never interpreted here; they are reported to the orchestrator as
+ * {@link UploadConflictException.Kind#IDEMPOTENCY_KEY}.
  */
 @Service
 public class IntakeDatabaseService {
@@ -49,27 +61,33 @@ public class IntakeDatabaseService {
 	/**
 	 * Commits the four intake rows atomically.
 	 *
-	 * @throws IntakeException with {@link IntakeException.Code#DUPLICATE_EREF_NUMBER}
-	 *             or {@link IntakeException.Code#DUPLICATE_POLICY_NUMBER} on a
-	 *             uniqueness conflict
+	 * @throws UploadConflictException on a uniqueness conflict, carrying the
+	 *             constraint kind (an {@link IntakeException} subtype, so
+	 *             existing callers and advice methods keep working unchanged)
 	 */
 	@Transactional
 	public void persist(UploadCommand command) {
 		// Advisory pre-checks for clear error codes; the unique indexes are
-		// the final authority and are classified below.
+		// the final authority and are classified below. They cover ALL active
+		// records, including explicit retained copies, so a plain REJECT upload
+		// still gets a 409 when only a confirmed duplicate exists.
 		String normalizedEref = command.displayEref() == null ? null
 				: horse.sumomo.pos_doc_backend.persistence.normalization.MetadataNormalizer
 						.normalizeIdentifier(command.displayEref());
-		if (normalizedEref != null
-				&& this.posRecordRepository.existsByErefNumberNormalizedAndDeletedAtIsNull(normalizedEref)) {
-			throw new IntakeException(IntakeException.Code.DUPLICATE_EREF_NUMBER);
-		}
 		String normalizedPolicy = command.displayPolicyNumber() == null ? null
 				: horse.sumomo.pos_doc_backend.persistence.normalization.MetadataNormalizer
 						.normalizeIdentifier(command.displayPolicyNumber());
-		if (normalizedPolicy != null
-				&& this.posRecordRepository.existsByPolicyNumberNormalizedAndDeletedAtIsNull(normalizedPolicy)) {
-			throw new IntakeException(IntakeException.Code.DUPLICATE_POLICY_NUMBER);
+		if (!command.duplicateConfirmed()) {
+			if (normalizedEref != null && this.posRecordRepository
+					.existsByErefNumberNormalizedAndDeletedAtIsNull(normalizedEref)) {
+				throw new UploadConflictException(IntakeException.Code.DUPLICATE_EREF_NUMBER,
+						UploadConflictException.Kind.DUPLICATE_EREF);
+			}
+			if (normalizedPolicy != null && this.posRecordRepository
+					.existsByPolicyNumberNormalizedAndDeletedAtIsNull(normalizedPolicy)) {
+				throw new UploadConflictException(IntakeException.Code.DUPLICATE_POLICY_NUMBER,
+						UploadConflictException.Kind.DUPLICATE_POLICY);
+			}
 		}
 
 		try {
@@ -83,6 +101,16 @@ public class IntakeDatabaseService {
 			record.setErefNumber(command.displayEref());
 			if (command.displayPolicyNumber() != null) {
 				record.setPolicyNumber(command.displayPolicyNumber());
+			}
+			// Upload-protocol columns; both stay null for legacy requests.
+			record.setUploadIdempotencyKey(command.idempotencyKey());
+			record.setUploadRequestFingerprint(command.requestFingerprint());
+			if (command.duplicateConfirmed()) {
+				// Explicit KEEP_BOTH: a separate, searchable copy that links back
+				// to the deterministic existing record and is excluded from the
+				// active-uniqueness indexes. The existing record is never touched.
+				record.setDuplicateConfirmed(true);
+				record.setDuplicateOfPosRecordId(command.duplicateOfPosRecordId());
 			}
 			this.posRecordRepository.saveAndFlush(record);
 
@@ -104,21 +132,34 @@ public class IntakeDatabaseService {
 	}
 
 	/**
-	 * Maps a uniqueness conflict to the specific duplicate code. Only the
-	 * stable index/column identifier is inspected from the exception chain;
-	 * no raw exception text is propagated to the client.
+	 * Maps a uniqueness conflict to the specific duplicate code and constraint
+	 * kind. Only the stable index/column identifier is inspected from the
+	 * exception chain; no raw exception text is propagated to the client. The
+	 * idempotency column is tested first because {@code uploaded_by} can
+	 * otherwise appear inside a composite index name.
 	 */
 	private IntakeException classifyConflict(DataIntegrityViolationException e) {
 		String chain = exceptionChainText(e);
+		if (chain != null && (chain.contains("upload_idempotency_key")
+				|| chain.contains("uq_pos_record_upload_idempotency"))) {
+			// Reported, never interpreted: the orchestrator resolves the
+			// committed winner in a fresh read transaction and compares
+			// fingerprints before deciding the replay-vs-409 outcome.
+			return new UploadConflictException(IntakeException.Code.IDEMPOTENCY_KEY_REUSED,
+					UploadConflictException.Kind.IDEMPOTENCY_KEY, e);
+		}
 		if (chain != null && chain.contains("uq_pos_record_active_policy")) {
-			return new IntakeException(IntakeException.Code.DUPLICATE_POLICY_NUMBER, e);
+			return new UploadConflictException(IntakeException.Code.DUPLICATE_POLICY_NUMBER,
+					UploadConflictException.Kind.DUPLICATE_POLICY, e);
 		}
 		if (chain != null && (chain.contains("uq_pos_record_active_eref")
 				|| chain.contains("eref_number_normalized"))) {
-			return new IntakeException(IntakeException.Code.DUPLICATE_EREF_NUMBER, e);
+			return new UploadConflictException(IntakeException.Code.DUPLICATE_EREF_NUMBER,
+					UploadConflictException.Kind.DUPLICATE_EREF, e);
 		}
 		log.warn("Intake persistence failed with an integrity violation (category=integrity-violation)");
-		return new IntakeException(IntakeException.Code.INGESTION_INTAKE_FAILED, e);
+		return new UploadConflictException(IntakeException.Code.INGESTION_INTAKE_FAILED,
+				UploadConflictException.Kind.UNKNOWN, e);
 	}
 
 	private static String exceptionChainText(Throwable t) {

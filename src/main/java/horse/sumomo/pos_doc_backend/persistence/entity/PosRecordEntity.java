@@ -88,6 +88,19 @@ public class PosRecordEntity {
 	@Column(name = "deleted_at_epoch_ms")
 	private Instant deletedAt;
 
+	@Column(name = "duplicate_confirmed", nullable = false)
+	private boolean duplicateConfirmed;
+
+	@Column(name = "duplicate_of_pos_record_id")
+	@JdbcTypeCode(SqlTypes.VARCHAR)
+	private UUID duplicateOfPosRecordId;
+
+	@Column(name = "upload_idempotency_key")
+	private String uploadIdempotencyKey;
+
+	@Column(name = "upload_request_fingerprint")
+	private String uploadRequestFingerprint;
+
 	@Version
 	@Column(name = "version", nullable = false)
 	private long version;
@@ -149,6 +162,27 @@ public class PosRecordEntity {
 
 	public void setPolicyCreateDate(LocalDate value) {
 		this.policyCreateDate = value;
+	}
+
+	public void setDuplicateConfirmed(boolean value) {
+		this.duplicateConfirmed = value;
+	}
+
+	/**
+	 * Sets the scalar link to the earlier active record this record was
+	 * explicitly retained as a duplicate of. Stored as a plain identifier
+	 * column, not a lazy association; may be {@code null}.
+	 */
+	public void setDuplicateOfPosRecordId(UUID value) {
+		this.duplicateOfPosRecordId = value;
+	}
+
+	public void setUploadIdempotencyKey(String value) {
+		this.uploadIdempotencyKey = value;
+	}
+
+	public void setUploadRequestFingerprint(String value) {
+		this.uploadRequestFingerprint = value;
 	}
 
 	public void setStatus(PosRecordStatus value) {
@@ -244,6 +278,22 @@ public class PosRecordEntity {
 
 	public Instant getDeletedAt() {
 		return this.deletedAt;
+	}
+
+	public boolean isDuplicateConfirmed() {
+		return this.duplicateConfirmed;
+	}
+
+	public UUID getDuplicateOfPosRecordId() {
+		return this.duplicateOfPosRecordId;
+	}
+
+	public String getUploadIdempotencyKey() {
+		return this.uploadIdempotencyKey;
+	}
+
+	public String getUploadRequestFingerprint() {
+		return this.uploadRequestFingerprint;
 	}
 
 	public long getVersion() {
